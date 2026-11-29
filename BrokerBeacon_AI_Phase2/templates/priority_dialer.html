@@ -7,5 +7,17 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='priority-dialer.css') }}">
   <script defer src="{{ url_for('static', filename='priority-dialer.js') }}"></script>
 </head>
-<body><div id="dialer-root"></div></body>
+<body>
+  <a class="skip-link" href="#dialer-main">Skip to dialer</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">BrokerBeacon<span> AI</span></a>
+      <nav aria-label="Workspace navigation">
+        <a href="/">Dashboard</a>
+        <a href="/prospects/catalog">Prospects</a>
+      </nav>
+    </div>
+  </header>
+  <div id="dialer-root"></div>
+</body>
 </html>
