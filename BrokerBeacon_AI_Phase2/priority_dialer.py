@@ -776,11 +776,12 @@ def control(session_id):
 @require_ae
 def save_outcome(session_id):
     data = body()
+    automatic = data.get("automatic") is True
     outcome = data.get("outcome")
-    if outcome not in OUTCOMES:
+    if not automatic and outcome not in OUTCOMES:
         return error("Choose a call outcome")
-    notes = str(data.get("notes", "")).strip()[:5000]
-    follow_up = str(data.get("follow_up", "")).strip()
+    notes = "" if automatic else str(data.get("notes", "")).strip()[:5000]
+    follow_up = "" if automatic else str(data.get("follow_up", "")).strip()
     if follow_up:
         try:
             follow_up = date.fromisoformat(follow_up).isoformat()
@@ -797,6 +798,10 @@ def save_outcome(session_id):
             return error("Finish the current call before logging the outcome", 409)
         contact = json.loads(c.execute("select snapshot from dialer_items where session_id=? and position=?",
                                       (session_id, attempt["position"])).fetchone()[0])
+        if automatic:
+            outcome, description = automatic_outcome(attempt)
+            name = f"{contact['first_name']} {contact['last_name']}".strip() or "Contact"
+            notes = f"{name} ({attempt['number']}): {description}"
         actual = c.execute("select prospect_id from contacts where id=?", (contact["id"],)).fetchone()
         if outcome == "Do not call":
             register_policy(c, attempt["number"], "suppress", notes or "Do not call recorded during dialer wrap-up")
@@ -812,7 +817,8 @@ def save_outcome(session_id):
                 where i.contact_id=? and a.memory_id is not null
             """, (contact["id"],))
             reminders = [(row[0],) for row in prior_reminders]
-            c.executemany("update memories set follow_up_date='',note_type='Completed:Follow-up' where id=? and note_type='Follow-up'", reminders)
+            if not automatic or outcome == "Connected":
+                c.executemany("update memories set follow_up_date='',note_type='Completed:Follow-up' where id=? and note_type='Follow-up'", reminders)
             if follow_up:
                 full_name = f"{contact['first_name']} {contact['last_name']}".strip() or "Contact"
                 memory_id = c.execute("""
@@ -831,6 +837,30 @@ def save_outcome(session_id):
         if session["state"] == "closing" or not current_item(c, session_id):
             c.execute("update dialer_sessions set state='ended',lease_until=0 where id=?", (session_id,))
         return jsonify(session=session_snapshot(c, session_id))
+
+
+def automatic_outcome(attempt):
+    if attempt["playback_complete"]:
+        return "Left voicemail", "The prerecorded message finished playing."
+    status = attempt["status"]
+    if status == "busy":
+        return "Busy", "The phone provider reported a busy signal."
+    if status == "failed":
+        return "Failed", "The phone provider could not complete the call."
+    if status == "canceled":
+        return "Canceled", "The call was canceled."
+    if status == "no-answer":
+        return "No answer", "The call rang out."
+    detected = attempt["detected"]
+    if detected == "human":
+        return "Connected", "The phone provider detected a live answer."
+    if detected.startswith("machine_"):
+        if attempt["playback_started"]:
+            return "Voicemail not confirmed", "Playback started but completion was not confirmed."
+        return "Voicemail not left", "Voicemail was detected and no recording was played."
+    if detected == "fax":
+        return "Fax", "The phone provider detected a fax."
+    return "Answer unclassified", "The phone provider could not classify the answer."
 
 
 def twiml(content):

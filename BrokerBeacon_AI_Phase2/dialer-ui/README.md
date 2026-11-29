@@ -17,7 +17,7 @@ The contact list works with live dialing disabled. Set these on the Flask servic
 
 Use a browser headset. In one-click mode, arm the recording while Twilio is dialing or classifying the answer. Playback starts on a confirmed voicemail beep when the exact destination has documented prerecorded-message consent. Before recording a clip, use the wording and opt-out instructions approved by your organization. The only stored audio is the AE’s voicemail clip. Live conversations are not recorded.
 
-Start with controlled numbers for human pickup, voicemail, and no answer. Check that a terminal call opens outcome logging and that saving advances without redialing the prior contact. If a provider timeout leaves an attempt unconfirmed, check Twilio’s call log before clearing it from the dialer.
+Start with controlled numbers for human pickup, voicemail, and no answer. Keep the dialer tab and headset connected while dialing. A running session records each completed attempt in the call log and advances automatically. Pause during a call to enter a custom outcome or follow-up after it ends, then resume the queue when ready. If a provider timeout leaves an attempt unconfirmed, check Twilio’s call log before clearing it from the dialer.
 
 ## Development
 

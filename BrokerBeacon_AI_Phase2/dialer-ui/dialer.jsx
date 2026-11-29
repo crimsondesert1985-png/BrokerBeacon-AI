@@ -37,6 +37,7 @@ function useDialerSession(onError) {
   const currentSession = useRef(null);
   const pending = useRef(false);
   const ending = useRef(false);
+  const playbackWait = useRef(null);
 
   function apply(next) {
     currentSession.current = next;
@@ -124,6 +125,19 @@ function useDialerSession(onError) {
           const {session: next} = await api('/session');
           apply(next);
         }
+        const next = currentSession.current;
+        const item = next?.current;
+        if (!item?.attempt_id || !terminal.includes(item.status) || !['running', 'closing'].includes(next.state)) return;
+        if (item.playback_started && !item.playback_complete) {
+          if (playbackWait.current?.id !== item.attempt_id) {
+            playbackWait.current = {id: item.attempt_id, until: Date.now() + 5000};
+          }
+          if (Date.now() < playbackWait.current.until) return;
+        }
+        const {session: logged} = await api(`/session/${next.id}/outcome`, 'POST',
+          {attempt_id: item.attempt_id, automatic: true});
+        apply(logged);
+        if (logged.state === 'running' && call.current) await command('pulse');
       } catch (error) {
         if (error.status === 409 && call.current) call.current.disconnect();
         onError(error);
@@ -350,7 +364,7 @@ function OutcomeForm({attempt, save, busy}) {
     <label>Notes<textarea value={notes} onChange={event => setNotes(event.target.value)} maxLength={5000} /></label>
     <label>Next follow-up<input type="date" value={followUp} onChange={event => setFollowUp(event.target.value)} /></label>
     <div className="row-controls">{[1, 3, 7].map(days => <button key={days} type="button" onClick={() => addDays(days)}>+{days}d</button>)}</div>
-    <button className="primary" disabled={busy}>Save & continue</button>
+    <button className="primary" disabled={busy}>Save outcome</button>
   </form>;
 }
 
@@ -366,7 +380,8 @@ function CallPanel({contact, dialer, canManage, refresh, onError}) {
     {active && <>
       <div className="status" aria-live="polite">
         {session.state === 'closing' ? 'Finishing session' : session.state === 'paused' ? 'Paused'
-          : item?.status === 'starting' ? 'Starting call' : live ? item.status : 'Ready'}
+          : item?.status === 'starting' ? 'Starting call' : live ? item.status
+          : item?.attempt_id ? 'Logging call' : 'Ready'}
         <span>{session.counts.done || 0} logged · {session.counts.pending || 0} waiting · {session.counts.skipped || 0} skipped</span>
       </div>
       {item && <p>{live ? 'Calling' : 'Selected number'} <strong>{item.number}</strong></p>}
@@ -387,7 +402,8 @@ function CallPanel({contact, dialer, canManage, refresh, onError}) {
         <button onClick={() => dialer.control('arm')} disabled={busy || !!item.armed || !audio || !item.contact.numbers.some(phone => phone.number === item.number && phone.consent)}>
           {item.armed ? 'Voicemail armed' : 'Drop voicemail on beep'}
         </button>}
-      {item?.attempt_id && !live && <OutcomeForm key={item.attempt_id} attempt={item} save={dialer.save} busy={busy} />}
+      {session.state === 'paused' && item?.attempt_id && !live &&
+        <OutcomeForm key={item.attempt_id} attempt={item} save={dialer.save} busy={busy} />}
     </>}
     {contact ? <>
       <h3>{fullName(contact)} <span className="score">{contact.score}/100</span></h3>
