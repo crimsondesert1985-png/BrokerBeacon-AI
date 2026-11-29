@@ -46,7 +46,7 @@ new MutationObserver(()=>document.querySelectorAll('button,a,input,select,textar
 def install_help_layer(app):
     @app.after_request
     def inject_help_layer(response):
-        if request.path.startswith(PUBLIC_PREFIXES):
+        if request.blueprint == "priority_dialer" or request.path.startswith(PUBLIC_PREFIXES):
             return response
         if response.status_code != 200 or "text/html" not in response.headers.get("Content-Type", "").lower():
             return response

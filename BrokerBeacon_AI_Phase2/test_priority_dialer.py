@@ -13,7 +13,11 @@ from xml.etree import ElementTree
 from flask import Flask, g
 from twilio.request_validator import RequestValidator
 
+from help_layer import install_help_layer
+from market_productivity import install_market_productivity
 from priority_dialer import PREFIX, install_priority_dialer, production_window
+from prospect_action_center import install_prospect_action_center
+from prospect_flow import install_prospect_flow
 
 ORIGIN = "https://dialer.example"
 TOKEN = "test-token"
@@ -64,6 +68,26 @@ class PriorityDialerTests(unittest.TestCase):
         install_priority_dialer(app, db, lambda: date.today().isoformat() + "T12:00:00")
         self.seed(1)
         self.seed(2)
+
+    def test_dialer_page_excludes_shared_drawer_markup(self):
+        app = self.http.application
+        shared_db = self.root / "shared.db"
+        app.add_url_rule("/workspace", view_func=lambda: "<html><body>Workspace</body></html>")
+        install_help_layer(app)
+        with patch("market_productivity._STARTED", True):
+            install_market_productivity(app, shared_db)
+        install_prospect_action_center(app)
+        install_prospect_flow(app, shared_db)
+
+        response = self.http.get("/priority-dialer")
+        self.assertEqual(response.status_code, 200)
+        dialer = response.get_data(as_text=True)
+        workspace = self.http.get("/workspace").get_data(as_text=True)
+        self.assertIn('id="dialer-root"', dialer)
+        for element in ("bb-help-tip", "bb-intel-modal", "bbac-modal", "bb-prospect-drawer"):
+            with self.subTest(element=element):
+                self.assertNotIn(f'id="{element}"', dialer)
+                self.assertIn(f'id="{element}"', workspace)
 
     def seed(self, workspace):
         with sqlite3.connect(self.root / f"workspace-{workspace}.db") as conn:
