@@ -101,7 +101,7 @@ def install_prospect_flow(app, db_path):
 
     @app.after_request
     def inject_prospect_flow(response):
-        if not getattr(g, "user_id", None):
+        if request.blueprint == "priority_dialer" or not getattr(g, "user_id", None):
             return response
         if response.status_code != 200 or "text/html" not in response.headers.get("Content-Type", "").lower():
             return response
