@@ -245,6 +245,35 @@ class PriorityDialerTests(unittest.TestCase):
         self.assertEqual(3, third["current"]["contact_id"])
         self.assertEqual(1, third["counts"]["skipped"])
 
+    def test_automatic_outcomes_log_once_and_keep_voicemail_permission(self):
+        clip = self.create_clip()
+        self.http.put(PREFIX + "/contacts/2/phone-policy", json={
+            "number": "+17045550102", "state": "consent", "evidence": "Signed form #17",
+        }, headers=HEADERS)
+        first = self.start(mode="automatic", clip_id=clip, options={"sort": "first_name", "direction": "asc"})
+        self.assertEqual(409, self.store_outcome(first, automatic=True).status_code)
+        self.assertNotIn(b"<Play>", self.event("answer", first, AnsweredBy="machine_end_beep").data)
+        self.assertEqual(204, self.event("status", first, CallStatus="completed").status_code)
+        result = self.store_outcome(first, automatic=True)
+        self.assertEqual(200, result.status_code)
+        self.assertEqual(200, self.store_outcome(first, automatic=True).status_code)
+
+        second = self.control(result.json["session"], "pulse")
+        self.assertIn(b"<Play>", self.event("answer", second, AnsweredBy="machine_end_beep").data)
+        self.event("played", second)
+        self.event("status", second, CallStatus="completed")
+        result = self.store_outcome(second, automatic=True)
+        self.assertEqual(200, result.status_code)
+
+        third = self.control(result.json["session"], "pulse")
+        self.event("status", third, CallStatus="no-answer")
+        result = self.store_outcome(third, automatic=True)
+        self.assertEqual("ended", result.json["session"]["state"])
+        with sqlite3.connect(self.root / "workspace-1.db") as conn:
+            rows = conn.execute("select outcome,notes from sales_actions order by id").fetchall()
+        self.assertEqual(["Voicemail not left", "Left voicemail", "No answer"], [row[0] for row in rows])
+        self.assertIn("Alpha Agent (+17045550101)", rows[0][1])
+
     def test_unauthorized_requests_and_private_workspace_audio(self):
         clip = self.create_clip()
         self.assertEqual(403, self.http.post("/dialer/voice/agent", data={"AccountSid": ACCOUNT}).status_code)
