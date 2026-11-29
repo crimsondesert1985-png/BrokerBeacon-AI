@@ -162,8 +162,8 @@ function useDialerSession(onError) {
   };
 }
 
-function ContactTable({items, options, sort, select, current, selected}) {
-  return <div className="table-scroll"><table>
+function ContactTable({items, options, sort, select, current, selected, loading}) {
+  return <div className="table-scroll" role="region" aria-label="Scrollable contact queue" tabIndex={0}><table>
     <thead><tr>{columns.map(([key, label]) => <th key={key} aria-sort={
       options.sort === key ? (options.direction === 'desc' ? 'descending' : 'ascending') : 'none'}>
       <button onClick={() => sort(key)}>{label}{options.sort === key ? (options.direction === 'desc' ? ' ↓' : ' ↑') : ''}</button>
@@ -171,7 +171,7 @@ function ContactTable({items, options, sort, select, current, selected}) {
     <tbody>{items.map(contact => <tr key={contact.id} className={current === contact.id ? 'current' : selected === contact.id ? 'selected' : ''}>
       {columns.map(([key]) => <td key={key}>
         {key === 'first_name'
-          ? <button className="table-name" onClick={() => select(contact)} aria-label={`Show ${fullName(contact)}, priority ${contact.score}`}>
+          ? <button className="table-name" onClick={() => select(contact)} aria-current={selected === contact.id || undefined} aria-label={`Show ${fullName(contact)}, priority ${contact.score}`}>
               {contact[key] || '—'}<small>{current === contact.id ? 'Current · ' : ''}{contact.score}/100</small>
             </button>
           : key === 'volume' ? (contact[key] == null ? '—' : currency.format(contact[key]))
@@ -179,7 +179,7 @@ function ContactTable({items, options, sort, select, current, selected}) {
           : contact[key] || '—'}
       </td>)}
     </tr>)}</tbody>
-  </table>{items.length === 0 && <p className="empty">No contacts match this view.</p>}</div>;
+  </table>{!loading && items.length === 0 && <p className="empty">No contacts match this view.</p>}</div>;
 }
 
 async function toWav(blob) {
@@ -361,8 +361,8 @@ function CallPanel({contact, dialer, canManage, refresh, onError}) {
   const active = session && session.state !== 'ended';
   const live = item?.attempt_id && !terminal.includes(item.status);
   useEffect(() => setMuted(false), [audio]);
-  return <aside className="call-panel" aria-label="Dialer controls">
-    <h2>{active ? 'Dialer session' : 'Contact details'}</h2>
+  return <section className="panel call-panel" aria-labelledby="contact-details">
+    <h2 id="contact-details" tabIndex={-1}>{active ? 'Dialer session' : 'Contact details'}</h2>
     {active && <>
       <div className="status" aria-live="polite">
         {session.state === 'closing' ? 'Finishing session' : session.state === 'paused' ? 'Paused'
@@ -402,7 +402,7 @@ function CallPanel({contact, dialer, canManage, refresh, onError}) {
       </details>}
       {!active && <PhonePolicy key={contact.id} contact={contact} canManage={canManage} refresh={refresh} onError={onError} />}
     </> : <p>Select a contact to see their priority breakdown and phone permissions.</p>}
-  </aside>;
+  </section>;
 }
 
 function App() {
@@ -454,61 +454,84 @@ function App() {
   const current = session?.current?.contact;
   const displayed = active && current && !items.some(item => item.id === current.id) ? [current, ...items] : items;
 
-  return <main>
-    <header><div><a href="/">BrokerBeacon</a><h1>Priority Auto-Dialer</h1></div>
+  function selectContact(contact) {
+    setSelected(contact.id);
+    if (!active && window.matchMedia('(max-width: 1100px)').matches) {
+      requestAnimationFrame(() => {
+        const heading = document.getElementById('contact-details');
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block: 'start'});
+      });
+    }
+  }
+
+  return <main id="dialer-main" className="dialer-main" tabIndex={-1}>
+    <header className="page-heading panel"><h1>Priority Auto-Dialer</h1>
       <button className="primary start" disabled={loading || dialer.busy || !!active || !list?.configured ||
         !list?.eligible || (mode !== 'off' && !clipId)}
         onClick={() => { setNotice(''); dialer.start({options, mode, clip_id: clipId}); }}>Start auto-dialing</button>
     </header>
     {notice && <div className="notice" role="alert">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss message">×</button></div>}
-    {list && !list.configured && <p className="notice">Live dialing is unavailable until a workspace phone connection is configured.</p>}
+    {list && !list.configured && <p className="notice connection-notice" role="status">Live dialing is unavailable until a workspace phone connection is configured.</p>}
     <div className="workspace">
-      <section className="queue" aria-label="Contact queue">
-        <div className="filters">
-          <label>Search<input placeholder="Name, broker, email or number" value={options.search || ''} onChange={event => update('search', event.target.value)} /></label>
-          <label>Broker<input value={options.broker || ''} onChange={event => update('broker', event.target.value)} /></label>
-          <label>Follow-up<select value={options.follow_up || ''} onChange={event => update('follow_up', event.target.value)}>
-            <option value="">Any date</option><option value="overdue">Overdue</option><option value="today">Due today</option>
-            <option value="week">Next 7 days</option><option value="later">Later</option><option value="unscheduled">Unscheduled</option>
-          </select></label>
-          <label>Relationship<select value={options.relationship || ''} onChange={event => update('relationship', event.target.value)}>
-            <option value="">All contacts</option><option value="warm">Recent activity</option><option value="cold">No recent activity</option>
-          </select></label>
-          <label>Phone availability<select value={options.callable || ''} onChange={event => update('callable', event.target.value)}>
-            <option value="">All contacts</option><option value="yes">Callable</option><option value="no">Unavailable</option>
-          </select></label>
+      <section className="panel queue" aria-labelledby="queue-heading">
+        <div className="queue-heading">
+          <h2 id="queue-heading">Contact queue</h2>
+          <span className="queue-count" aria-live="polite">{list
+            ? `${numberFormat.format(list.total)} contacts · ${numberFormat.format(list.eligible)} unique callable numbers`
+            : 'Loading contacts'}</span>
         </div>
-        <details><summary>Production filters</summary><div className="filters">
-          {[['min_units', 'Min. units'], ['max_units', 'Max. units'], ['min_volume', 'Min. volume'], ['max_volume', 'Max. volume']]
-            .map(([key, label]) => <label key={key}>{label}<input type="number" min="0" value={options[key] || ''}
-              onChange={event => update(key, event.target.value)} /></label>)}
-        </div></details>
-        <div className="queue-meta">
-          <span aria-live="polite">{list ? `${list.total} contacts · ${list.eligible} unique callable numbers` : 'Loading contacts'}</span>
-          <button onClick={() => update('sort', 'priority')} disabled={options.sort === 'priority'}>Reset to priority order</button>
-          <label>Call first<select value={options.phone} onChange={event => update('phone', event.target.value)} disabled={!!active}>
-            <option value="office">Office</option><option value="cell">Cell</option>
-          </select></label>
+        <div className="queue-filters">
+          <div className="filters">
+            <label>Search<input placeholder="Name, broker, email or number" value={options.search || ''} onChange={event => update('search', event.target.value)} /></label>
+            <label>Broker<input value={options.broker || ''} onChange={event => update('broker', event.target.value)} /></label>
+            <label>Follow-up<select value={options.follow_up || ''} onChange={event => update('follow_up', event.target.value)}>
+              <option value="">Any date</option><option value="overdue">Overdue</option><option value="today">Due today</option>
+              <option value="week">Next 7 days</option><option value="later">Later</option><option value="unscheduled">Unscheduled</option>
+            </select></label>
+            <label>Relationship<select value={options.relationship || ''} onChange={event => update('relationship', event.target.value)}>
+              <option value="">All contacts</option><option value="warm">Recent activity</option><option value="cold">No recent activity</option>
+            </select></label>
+            <label>Phone availability<select value={options.callable || ''} onChange={event => update('callable', event.target.value)}>
+              <option value="">All contacts</option><option value="yes">Callable</option><option value="no">Unavailable</option>
+            </select></label>
+          </div>
+          <div className="queue-tools">
+            <details className="production-filters"><summary>Production filters</summary><div className="filters production-fields">
+              {[['min_units', 'Min. units'], ['max_units', 'Max. units'], ['min_volume', 'Min. volume'], ['max_volume', 'Max. volume']]
+                .map(([key, label]) => <label key={key}>{label}<input type="number" min="0" value={options[key] || ''}
+                  onChange={event => update(key, event.target.value)} /></label>)}
+            </div></details>
+            <button className="reset-sort" onClick={() => update('sort', 'priority')} disabled={options.sort === 'priority'}>Reset to priority order</button>
+          </div>
         </div>
-        <ContactTable items={displayed} options={options} sort={sort} select={contact => setSelected(contact.id)}
-          current={active ? current?.id : undefined} selected={selected} />
+        <ContactTable items={displayed} options={options} sort={sort} select={selectContact}
+          current={active ? current?.id : undefined} selected={selected} loading={loading} />
         {list?.total > 75 && <div className="pager">
           <button disabled={page === 1 || loading} onClick={() => setPage(page - 1)}>Previous page</button>
           <span>Page {page} of {Math.ceil(list.total / 75)}</span>
           <button disabled={page * 75 >= list.total || loading} onClick={() => setPage(page + 1)}>Next page</button>
         </div>}
-        <div className="voicemail-settings">
-          <label>Voicemail<select value={mode} onChange={event => setMode(event.target.value)} disabled={!!active}>
-            <option value="off">Off</option><option value="manual">One-click drop</option><option value="automatic">Automatic on beep</option>
-          </select></label>
-          {mode !== 'off' && <label>Approved recording<select value={clipId} onChange={event => setClipId(event.target.value)} disabled={!!active}>
-            <option value="">Select a clip</option>{clips.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>}
-        </div>
-        {!active && <VoicemailLibrary clips={clips} refresh={loadClips} onError={onError} />}
-        {list?.can_manage && !active && <WeightsForm weights={list.weights} refresh={refresh} onError={onError} />}
       </section>
-      <CallPanel contact={focus} dialer={dialer} canManage={list?.can_manage} refresh={refresh} onError={onError} />
+      <aside className="side-rail" aria-label="Dialer controls">
+        <CallPanel contact={focus} dialer={dialer} canManage={list?.can_manage} refresh={refresh} onError={onError} />
+        <section className="panel call-settings" aria-labelledby="call-settings">
+          <h2 id="call-settings">Call settings</h2>
+          <div className="voicemail-settings">
+            <label>Call first<select value={options.phone} onChange={event => update('phone', event.target.value)} disabled={!!active}>
+              <option value="office">Office</option><option value="cell">Cell</option>
+            </select></label>
+            <label>Voicemail<select value={mode} onChange={event => setMode(event.target.value)} disabled={!!active}>
+              <option value="off">Off</option><option value="manual">One-click drop</option><option value="automatic">Automatic on beep</option>
+            </select></label>
+            {mode !== 'off' && <label>Approved recording<select value={clipId} onChange={event => setClipId(event.target.value)} disabled={!!active}>
+              <option value="">Select a clip</option>{clips.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select></label>}
+          </div>
+          {!active && <VoicemailLibrary clips={clips} refresh={loadClips} onError={onError} />}
+          {list?.can_manage && !active && <WeightsForm weights={list.weights} refresh={refresh} onError={onError} />}
+        </section>
+      </aside>
     </div>
   </main>;
 }
